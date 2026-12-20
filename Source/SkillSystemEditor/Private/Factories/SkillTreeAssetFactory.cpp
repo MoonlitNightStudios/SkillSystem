@@ -2,6 +2,7 @@
 
 #include "Factories/SkillTreeAssetFactory.h"
 #include "SkillTree.h"
+#include "SkillTreeConnectionDrawingExtension.h"
 
 USkillTreeAssetFactory::USkillTreeAssetFactory()
 {
@@ -13,6 +14,6 @@ USkillTreeAssetFactory::USkillTreeAssetFactory()
 UObject* USkillTreeAssetFactory::FactoryCreateNew(UClass* Class, UObject* InParent, FName Name, EObjectFlags Flags, UObject* Context, FFeedbackContext* Warn)
 {
 	USkillTree* SkillTree = NewObject<USkillTree>(InParent, Class, Name, Flags, Context);
-	SkillTree->AssetRef = SkillTree;
+	SkillTree->Extensions.Add(NewObject<USkillTreeConnectionDrawingExtension>(SkillTree));
 	return SkillTree;
 }

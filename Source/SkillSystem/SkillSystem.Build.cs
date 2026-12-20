@@ -26,7 +26,12 @@ public class SkillSystem : ModuleRules
 			new string[]
 			{
 				"Core",
-				// ... add other public dependencies that you statically link with here ...
+				"CoreUObject",
+				"Engine",
+				"GameplayTags",
+				"UMG",
+				"SlateCore",
+				"StructUtils"
 			}
 			);
 			
@@ -34,13 +39,10 @@ public class SkillSystem : ModuleRules
 		PrivateDependencyModuleNames.AddRange(
 			new string[]
 			{
-				"CoreUObject",
-				"Engine",
 				"Slate",
-				"SlateCore",
-				"GameplayTags",
-				"UMG",
+				"InputCore",
 				"GameplayAbilities",
+				"NetCore",
 				// ... add private dependencies that you statically link with here ...	
 			}
 			);

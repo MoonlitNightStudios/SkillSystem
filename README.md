@@ -1,2 +1,34 @@
 # SkillSystem
- A plugin that provides a skill system in Unreal Engine.
+
+SkillSystem provides a graph-authored skill tree and a matching runtime UMG view. The graph is the authoring source; use **Compile** after graph edits to write runtime connections and root-relative node positions. Compilation rejects invalid requirement structs and malformed/cyclic links, repairs empty or duplicate IDs and invalid maximum levels, and warns about skills unreachable from the root. Use the **Preview** toolbar toggle to show the last compiled tree in the graph area; switch back to edit the graph. The graph draws live links through each active `USkillTreeConnectionDrawingExtension`, falling back to Unreal's standard connection policy when the tree has no active connection drawing extension.
+
+## Runtime widget setup
+
+1. Assign an optional Widget Blueprint derived from `USkillTreeWidget` to `SkillTreeWidgetClass`; the concrete C++ base widget works without a Blueprint subclass.
+2. `RootWidget` and `DefaultSkillWidget` are optional. Missing classes use a built-in root/skill visual, and individual skills can still override the default node class.
+3. Add entries to `PresentationWidgets` for modular UMG layers. Each entry selects a widget class and one of three positions: behind connections, between connections and nodes, or in front of nodes. Entries render in array order within their selected layer, so designers can stack images, animations, materials, and other widgets predictably.
+4. Create the tree widget with `CreateWidgetForPlayer` when an owning player is available. The editor preview constructs it without requiring a player controller.
+
+The tree widget manages a canvas for the root and skill node widgets, anchors the root and skills around a shared center, and fits the initial view to the authored tree. Runtime widget connections use compiled root-relative endpoints; the graph editor supplies current linked-pin geometry so designers see connection styling before compilation. `USkillTreeConnectionDrawingExtension::Extend` traverses compiled runtime links and receives current graph links in editor graph context; the default `DrawConnection` draws straight lines clipped to the outside of each node's bounds. Override `DrawConnection` to customize individual links, or override `Extend` to replace the traversal and draw the complete connection layer yourself. The graph editor also keeps its standard connection hit-testing while extensions draw the visible wire style.
+
+In the runtime widget and graph-area preview, use the mouse wheel to zoom around the cursor and drag with the right or middle mouse button to pan. Left-click remains available to select skill nodes; focusable node buttons use Slate's geometric controller navigation. Set `bShowHomeButton` to add an optional fixed-position Home button that focuses the root. Blueprints can also call `PanSkillTree`, `SetSkillTreeZoom`, `SetSkillTreeZoomAtPosition`, `FitSkillTreeToView`, `FocusRootNode`, and `ResetSkillTreeView`; `MinimumViewZoom` and `MaximumViewZoom` configure the zoom range. The full presentation stack is clipped and transformed together so connections, nodes, and presentation layers stay aligned.
+
+When a graph wire is being dragged in the editor, active connection extensions receive a temporary connection with the editor-only `bPreview` flag set and `bPreviewFromOutput` describing the dragged pin direction. The editor-only paint-context graph connection list and preview flags are not available in non-editor builds. Endpoints are the live points provided by the graph editor, so extensions can customize the preview using the same `DrawConnection` hook as completed links.
+
+## Player progression and requirements
+
+Register skill trees through `USkillsComponent` (the component is present on `AMidnightPlayerCharacter`) using `AddSkillTree`/`AddSkillTrees` for loaded assets or `AddSkillTreeBySoftReference`/`AddSkillTreesBySoftReference` for soft references, then call `RequestUnlockSkill` with a tree and stable skill ID. The component stores each character's ranks separately from shared tree assets, replicates its registered trees and progression entries, and validates every server-side unlock request. `CanUnlockSkill` provides a local eligibility check and failure reason for UI; clients only submit requests, and the server repeats the validation. Skills have `MaximumLevel`, per-level requirements, and a Blueprint-overridable `CanUnlockAtLevel` hook for custom skill subclasses.
+
+Tree registration belongs to `USkillsComponent`, while equipped ability and skill lookup remain on `AMidnightPlayerCharacter`. `GetAbilityAtSlot` resolves the character's equipped ability spec handle, and `GetSkillAtSlot` asks the component to match that ability class against registered skill trees. Use `GetSkillsComponent` for tree registration and progression APIs.
+
+Add `FInstancedStruct` entries derived from `FSkillRequirement` to a skill's `Requirements`. Each entry is ANDed; nest `FSkillRequirementGroup` and choose `All` or `Any` for compound logic. Built-ins cover prior skill levels, notebook entries, currency balances, and tagged attribute values. Implement `SkillRequirementDataSource` on the owning actor (or a suitable actor-facing adapter) to connect notebook, economy, and attribute systems; the plugin intentionally does not assume those systems' storage APIs.
+
+Current boundaries: currency requirements only check balances and do not spend currency. Unlock costs/rewards, respec/refunds, save-game versioning/migration, and a graph-level AND/OR switch node are not implemented. Requirement data uses Unreal's deprecated Experimental `StructUtils` plugin in this engine version; the shared engine's `StructUtilsEngine` module manifest must be repaired/rebuilt before the headless editor can load the plugin and run its automation tests.
+
+## Extensions and legacy assets
+
+Add instanced `USkillTreeExtension` subclasses to `Extensions`. Each extension receives one `Extend` call with the paint context, which includes the tree, geometry, draw list, and layer. The connection drawing extension owns link traversal and exposes line color, thickness, endpoint offsets, and the virtual per-link `DrawConnection` customization point. Endpoint offsets are applied after node-boundary clipping; in the graph editor, offsets and line thickness scale with zoom. When node bounds are unavailable, the default extension uses the original connection endpoints.
+
+Existing `BackgroundWidgetClass` values continue to render behind all presentation entries and are hidden from new asset editing; migrate them into `PresentationWidgets` when convenient. Assets that used `USkillTreeBackgroundDrawingExtension` still need manual migration to a UMG widget entry, followed by removal of the old extension instance. A graph preview showing the compile prompt is using the last saved/compiled runtime data; compile again after moving nodes or changing links.
+
+Search and minimap are intentionally omitted; the widget already includes fit-to-tree, controller focus navigation, and the optional root Home button.

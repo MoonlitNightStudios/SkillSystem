@@ -19,6 +19,7 @@ public:
 	virtual void AllocateDefaultPins() override;
 	virtual FText GetNodeTitle(ENodeTitleType::Type TitleType) const override;
 	virtual TSharedPtr<SGraphNode> CreateVisualWidget() override;
+	virtual bool CanUserDeleteNode() const override { return false; }
 	//virtual void ReconstructNode() override;
 	//~UEdGraphNode Interface
 

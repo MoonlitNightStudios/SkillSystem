@@ -5,7 +5,7 @@
 #include "CoreMinimal.h"
 #include "Modules/ModuleManager.h"
 
-struct FSkillTreeGraphPinConnectionFactory;
+class IAssetTypeActions;
 
 class FSkillSystemEditorModule : public IModuleInterface
 {
@@ -17,6 +17,6 @@ public:
 
 protected:
 
-	TSharedPtr<FSkillTreeGraphPinConnectionFactory> SkillTreeGraphPinConnectionFactory;
+	TSharedPtr<IAssetTypeActions> SkillTreeAssetTypeActions;
 	
 };

@@ -44,6 +44,7 @@ public class SkillSystemEditor : ModuleRules
                 "GraphEditor",
                 "EditorFramework",
                 "UMG",
+                "GameplayAbilities",
 
                 "SkillSystem",
 			}

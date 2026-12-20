@@ -5,10 +5,12 @@
 #include "SGraphPanel.h"
 #include "Nodes/SkillTreeNodes.h"
 #include "SGraphPin.h"
-#include "SkillEditor.h"
+#include "Graphs/SkillTreeGraph.h"
 #include "SkillNodeWidgetInterface.h"
+#include "SkillTreeWidget.h"
 #include "Blueprint/UserWidget.h"
-#include "EditorModes/SkillTreeEditorMode.h"
+#include "Widgets/Images/SImage.h"
+#include "Widgets/Layout/SBox.h"
 
 class SSkillTreeInputPin : public SGraphPin
 {
@@ -41,6 +43,7 @@ void SSkillTreeInputPin::Construct(const FArguments& InArgs, UEdGraphPin* InPin,
 
 	SBorder::Construct( SBorder::FArguments()
 		.BorderBackgroundColor( FColor(0,0,0,0) )
+		.OnMouseButtonDown( this, &SSkillTreeInputPin::OnPinMouseDown )
 		.Cursor( this, &SSkillTreeInputPin::GetPinCursor )
 		[
 			Widget.ToSharedRef()
@@ -86,6 +89,16 @@ void SSkillTreeOutputPin::Construct(const FArguments& InArgs, UEdGraphPin* InPin
 		.BorderBackgroundColor( this, &SSkillTreeOutputPin::GetPinColor )
 		.OnMouseButtonDown( this, &SSkillTreeOutputPin::OnPinMouseDown )
 		.Cursor( this, &SSkillTreeOutputPin::GetPinCursor )
+		[
+			SNew(SBox)
+			.WidthOverride(16.f)
+			.HeightOverride(16.f)
+			[
+				SNew(SImage)
+				.Image(this, &SSkillTreeOutputPin::GetPinBorder)
+				.ColorAndOpacity(this, &SSkillTreeOutputPin::GetPinColor)
+			]
+		]
 	);
 }
 
@@ -106,6 +119,10 @@ void SSkillTreeGraphNode::Construct(const FArguments& InArgs, USkillTreeGraphNod
 	GraphNode = InNode;
 	SetCursor(EMouseCursor::CardinalCross);
 	WidgetClass = InNode->GetNodeWidgetclass();
+	if (!WidgetClass)
+	{
+		WidgetClass = USkillTreeDefaultNodeWidget::StaticClass();
+	}
 	UpdateGraphNode();
 }
 
@@ -125,12 +142,13 @@ void SSkillTreeGraphNode::UpdateGraphNode()
 
 	FLinearColor TitleShadowColor(0.6f, 0.6f, 0.6f);
 	
-	UAssetEditorSubsystem* AssetEditorSS = GEditor->GetEditorSubsystem<UAssetEditorSubsystem>();
-	auto E = AssetEditorSS->FindEditorForAsset(GetNodeObj()->GetOutermostObject(), false);
-	FSkillEditor* Editor = static_cast<FSkillEditor*>(E);
-	FSkillTreeEditorMode* TreeEditorInstance = Editor ? static_cast<FSkillTreeEditorMode*>(Editor->GetCurrentModePtr().Get()) : nullptr;
-	
-	UUserWidget* SkillWidget = TreeEditorInstance ? CreateWidget<UUserWidget>(TreeEditorInstance->PreviewScene.GetWorld(), WidgetClass) : nullptr;
+	UWorld* PreviewWorld = nullptr;
+	if (USkillTreeGraph* SkillTreeGraph = Cast<USkillTreeGraph>(GetNodeObj()->GetGraph()))
+	{
+		PreviewWorld = SkillTreeGraph->GetPreviewWorld();
+	}
+
+	UUserWidget* SkillWidget = (PreviewWorld && WidgetClass) ? CreateWidget<UUserWidget>(PreviewWorld, WidgetClass) : nullptr;
 	if (SkillWidget && SkillWidget->Implements<USkillNodeWidgetInterface>())
 	{
 		if (USkillNode* SkillNode = Cast<USkillNode>(GraphNode))
@@ -138,7 +156,8 @@ void SSkillTreeGraphNode::UpdateGraphNode()
 			ISkillNodeWidgetInterface::Execute_Init(SkillWidget, SkillNode->Skill);
 		}
 	}
-	TSharedPtr<SWidget> Widget = SkillWidget ? SkillWidget->TakeWidget() : SNew(STextBlock).Text(FText::FromString(TEXT("Skill")));
+	const FText FallbackLabel = GraphNode->IsA<USkillTreeRootNode>() ? FText::FromString(TEXT("Root")) : FText::FromString(TEXT("Skill"));
+	TSharedPtr<SWidget> Widget = SkillWidget ? SkillWidget->TakeWidget() : SNew(STextBlock).Text(FallbackLabel);
 	
 	UEdGraphPin* InPin = nullptr;
 	for (UEdGraphPin* Pin : GraphNode->Pins)
@@ -157,7 +176,6 @@ void SSkillTreeGraphNode::UpdateGraphNode()
 		InputPins.Add(InputPin.ToSharedRef());
 	}
 	
-	ContentScale.Bind(this, &SGraphNode::GetContentScale);
 	GetOrAddSlot(ENodeZone::Center)
 		.HAlign(HAlign_Center)
 		.VAlign(VAlign_Center)
@@ -224,22 +242,13 @@ void SSkillTreeGraphNode::AddPin(const TSharedRef<SGraphPin>& PinToAdd)
 	PinToAdd->SetOwner(SharedThis(this));
 
 	RightNodeBox->AddSlot()
-	.HAlign(HAlign_Fill)
-	.VAlign(VAlign_Fill)
-	.FillHeight(1.0f)
+	.HAlign(HAlign_Right)
+	.VAlign(VAlign_Center)
+	.AutoHeight()
 	[
 		PinToAdd
 	];
 	OutputPins.Add(PinToAdd);
-}
-
-void SSkillTreeGraphNode::MoveTo(const FVector2f& NewPosition, FNodeSet& NodeFilter, bool bMarkDirty)
-{
-	if (USkillNode* SkillNode = Cast<USkillNode>(GetNodeObj()))
-	{
-		SkillNode->Skill->NodeLocation = SkillNode->GetPosition();
-	}
-	SGraphNode::MoveTo(NewPosition, NodeFilter, bMarkDirty);
 }
 
 TSharedPtr<SToolTip> SSkillTreeGraphNode::GetComplexTooltip()

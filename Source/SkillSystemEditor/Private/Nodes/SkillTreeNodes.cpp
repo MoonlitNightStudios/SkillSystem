@@ -48,7 +48,7 @@ FText USkillNode::GetNodeTitle(ENodeTitleType::Type TitleType) const
 void USkillNode::DestroyNode()
 {
 	USkillTree* Tree = GetSkillTree();
-	if (Tree)
+	if (Tree && Skill)
 	{
 		Tree->RemoveSkill(Skill);
 	}
@@ -63,32 +63,8 @@ TSharedPtr<SGraphNode> USkillNode::CreateVisualWidget()
 
 void USkillNode::PinConnectionListChanged(UEdGraphPin* Pin)
 {
+	// The graph is the source of truth. Runtime Parents/Children are written only by the Compile step.
 	Super::PinConnectionListChanged(Pin);
-
-	Skill->Modify();
-	
-	if (Pin->Direction == EGPD_Output)
-	{
-		Skill->Children.Empty(Pin->LinkedTo.Num());
-		for (UEdGraphPin* LinkedPin : Pin->LinkedTo)
-		{
-			if (USkillNode* OtherNode = Cast<USkillNode>(LinkedPin->GetOwningNode()))
-			{
-				Skill->Children.Add(OtherNode->Skill);
-			}
-		}
-	}
-	else
-	{
-		Skill->Parents.Empty(Pin->LinkedTo.Num());
-		for (UEdGraphPin* LinkedPin : Pin->LinkedTo)
-		{
-			if (USkillNode* OtherNode = Cast<USkillNode>(LinkedPin->GetOwningNode()))
-			{
-				Skill->Parents.Add(OtherNode->Skill);
-			}
-		}
-	}
 }
 
 UObject* USkillNode::GetWrappedObject() const

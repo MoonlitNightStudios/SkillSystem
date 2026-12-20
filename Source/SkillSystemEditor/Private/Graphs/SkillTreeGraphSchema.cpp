@@ -2,11 +2,15 @@
 
 #include "Graphs/SkillTreeGraphSchema.h"
 #include "Graphs/SkillTreeGraph.h"
+#include "Graphs/SkillTreeCompiler.h"
 #include "EditorModes/SkillTreeEditorMode.h"
 #include "SkillTree.h"
+#include "SkillTreeConnectionDrawingExtension.h"
 #include "Nodes/SkillTreeNodes.h"
+#include "Graphs/SkillTreeConnectionDrawingPolicy.h"
 #include "EdGraphNode_Comment.h"
 #include "SkillEditor.h"
+#include "ScopedTransaction.h"
 #include "Toolkits/ToolkitManager.h"
 #include "Kismet2/KismetEditorUtilities.h"
 
@@ -31,27 +35,60 @@ void USkillTreeGraphSchema::GetContextMenuActions(UToolMenu* Menu, UGraphNodeCon
 
 const FPinConnectionResponse USkillTreeGraphSchema::CanCreateConnection(const UEdGraphPin* PinA, const UEdGraphPin* PinB) const
 {
+	if (!PinA || !PinB)
+	{
+		return FPinConnectionResponse(CONNECT_RESPONSE_DISALLOW, LOCTEXT("ConnectionInvalid", "Pins are invalid"));
+	}
+
 	// Make sure the pins are not on the same node
 	if (PinA->GetOwningNode() == PinB->GetOwningNode())
 	{
 		return FPinConnectionResponse(CONNECT_RESPONSE_DISALLOW, LOCTEXT("ConnectionSameNode", "Both are on the same node"));
 	}
 
-	// Compare the directions
-	const UEdGraphPin* InputPin = PinB;
-	const UEdGraphPin* OutputPin = PinA;
-
-	if (!CategorizePinsByDirection(PinA, PinB, /*out*/ InputPin, /*out*/ OutputPin))
+	const UEdGraphPin* OutputPin = nullptr;
+	const UEdGraphPin* InputPin = nullptr;
+	if (PinA->Direction == EGPD_Output && PinB->Direction == EGPD_Input)
 	{
-		return FPinConnectionResponse(CONNECT_RESPONSE_DISALLOW, LOCTEXT("ConnectionIncompatible", "Directions are not compatible"));
+		OutputPin = PinA;
+		InputPin = PinB;
+	}
+	else if (PinA->Direction == EGPD_Input && PinB->Direction == EGPD_Output)
+	{
+		OutputPin = PinB;
+		InputPin = PinA;
+	}
+	else
+	{
+		return FPinConnectionResponse(CONNECT_RESPONSE_DISALLOW, LOCTEXT("ConnectionIncompatible", "Connect an output pin to an input pin."));
+	}
+
+	FText Reason;
+	if (!FSkillTreeCompiler::IsConnectionAllowed(OutputPin, InputPin, Reason))
+	{
+		return FPinConnectionResponse(CONNECT_RESPONSE_DISALLOW, Reason);
 	}
 	
-	return FPinConnectionResponse(CONNECT_RESPONSE_MAKE, TEXT(""));
+	return FPinConnectionResponse(CONNECT_RESPONSE_MAKE, FText::GetEmpty());
 }
 
 FLinearColor USkillTreeGraphSchema::GetPinTypeColor(const FEdGraphPinType& PinType) const
 {
 	return FLinearColor::Red;
+}
+
+FConnectionDrawingPolicy* USkillTreeGraphSchema::CreateConnectionDrawingPolicy(int32 InBackLayerID, int32 InFrontLayerID, float InZoomFactor, const FSlateRect& InClippingRect, FSlateWindowElementList& InDrawElements, UEdGraph* InGraphObj) const
+{
+	USkillTreeGraph* SkillTreeGraph = Cast<USkillTreeGraph>(InGraphObj);
+	USkillTree* Tree = SkillTreeGraph ? SkillTreeGraph->GetSkillTree() : nullptr;
+	TArray<USkillTreeConnectionDrawingExtension*> Extensions = FSkillTreeGraphConnectionDrawingPolicy::CollectExtensions(Tree);
+
+	if (Extensions.IsEmpty())
+	{
+		return new FConnectionDrawingPolicy(InBackLayerID, InFrontLayerID, InZoomFactor, InClippingRect, InDrawElements);
+	}
+
+	return new FSkillTreeGraphConnectionDrawingPolicy(InBackLayerID, InFrontLayerID, InZoomFactor, InClippingRect, InDrawElements, Tree, MoveTemp(Extensions));
 }
 
 TSharedPtr<FEdGraphSchemaAction> USkillTreeGraphSchema::GetCreateCommentAction() const
@@ -88,12 +125,15 @@ void USkillTreeGraphSchema::GetAllNodeActions(FGraphActionMenuBuilder& ActionMen
 
 void USkillTreeGraphSchema::AutowireNewNode(UEdGraphPin* FromPin, UEdGraphNode* ToNode) const
 {
+	if (!FromPin || !ToNode)
+	{
+		return;
+	}
+
 	for (UEdGraphPin* Pin : ToNode->Pins)
 	{
 		if (TryCreateConnection(FromPin, Pin))
 		{
-			FromPin->GetOwningNode()->PinConnectionListChanged(FromPin);
-			ToNode->PinConnectionListChanged(Pin);
 			return;
 		}
 	}
@@ -101,27 +141,39 @@ void USkillTreeGraphSchema::AutowireNewNode(UEdGraphPin* FromPin, UEdGraphNode* 
 
 UEdGraphNode* FSkillTreeGraphSchemaAction_NewSkillNode::PerformAction(UEdGraph* ParentGraph, UEdGraphPin* FromPin, const FVector2D Location, bool bSelectNewNode)
 {
-	USkillTree* SkillTree = Cast<USkillTreeGraph>(ParentGraph)->SkillTree;
-	USkill* NewSkill = SkillTree->AddSkill();
+	USkillTreeGraph* SkillGraph = Cast<USkillTreeGraph>(ParentGraph);
+	USkillTree* SkillTree = SkillGraph ? SkillGraph->GetSkillTree() : nullptr;
+	if (!SkillTree)
+	{
+		return nullptr;
+	}
 
+	FScopedTransaction Transaction(LOCTEXT("AddSkillNode", "Add Skill Node"));
+
+	SkillTree->Modify();
 	ParentGraph->Modify();
 
-	FGraphNodeCreator<USkillNode> NodeCreator(*SkillTree->Graph);
-	USkillNode* NewNode = NodeCreator.CreateNode();
+	USkill* NewSkill = SkillTree->AddSkill();
 
-	NewSkill->NodeLocation = FVector2f(Location.X, Location.Y);
+	FGraphNodeCreator<USkillNode> NodeCreator(*ParentGraph);
+	USkillNode* NewNode = NodeCreator.CreateNode(bSelectNewNode);
+
 	if (NewNode)
 	{
 		NewNode->Skill = NewSkill;
-		NewNode->NodePosX = Location.X;
-		NewNode->NodePosY = Location.Y;
+		NewSkill->NodeLocation = FVector2f(Location.X, Location.Y);
+		NewNode->NodePosX = FMath::RoundToInt(Location.X);
+		NewNode->NodePosY = FMath::RoundToInt(Location.Y);
 	}
 	NodeCreator.Finalize();
 
-	if (FromPin)
+	if (FromPin && NewNode)
 	{
 		Cast<USkillTreeGraphSchema>(ParentGraph->GetSchema())->AutowireNewNode(FromPin, NewNode);
 	}
+
+	SkillTree->MarkPackageDirty();
+	ParentGraph->NotifyGraphChanged();
 
 	return NewNode;
 }
@@ -134,7 +186,7 @@ UEdGraphNode* FSkillTreeGraphSchemaAction_NewComment::PerformAction(UEdGraph* Pa
 	FVector2D SpawnLocation = Location;
 
 	FSlateRect Bounds(FVector2f(Location.X - 25, Location.Y - 25), FVector2f(Location.X + 25, Location.Y + 25));
-	TSharedPtr< IToolkit > FoundAssetEditor = FToolkitManager::Get().FindEditorForAsset(Cast<USkillTreeGraph>(ParentGraph)->SkillTree);
+	TSharedPtr< IToolkit > FoundAssetEditor = FToolkitManager::Get().FindEditorForAsset(Cast<USkillTreeGraph>(ParentGraph)->GetSkillTree());
 	TSharedPtr<FSkillEditor> Editor = nullptr;
 	if (FoundAssetEditor.IsValid())
 	{
